@@ -212,7 +212,7 @@ class SkodaCarConfig(CarConfig):
     vin: str = ""
     endpoint: str = BETA_URL  # Skoda Public API endpoint
     timeout: int = 10  # request timeout [s]
-    rate_limit_backoff: int = 15 * 60  # [s] fallback pause after a rate limit error (429), if the quota headers are unknown
+    rate_limit_backoff: int = 15 * 60  # [s] fallback pause after a rate limit error (429), if the response has no Retry-After header
     disabled: bool = False
 
 
@@ -221,7 +221,7 @@ class SkodaCar(Car[SkodaCarConfig]):
 
     The API authenticates with an API key instead of user credentials and is rate limited per vehicle,
     therefore a single request per read fetches charging and odometer data at once, and reads are further
-    spaced out by CarPoller (cycle_time / cycle_time_idle) and by the rate limit backoff below.
+    spaced out by CarPoller (cycle_time / cycle_time_idle) and by the pause a rate limit response asks for.
     """
 
     _metrics_pvc_car_api_requests: Counter = Counter("pvcontrol_car_api_requests_total", "Skoda Public API requests by outcome", ["status"])
@@ -262,7 +262,6 @@ class SkodaCar(Car[SkodaCarConfig]):
             response: VehicleResponse = await self._request_vehicle(self._client, cfg)
             self._log_api_errors(response)
             self._track_key_expiry()
-            self._track_rate_limit()
 
             charging = response.vehicle.charging
             odometer = response.vehicle.odometer
@@ -302,7 +301,8 @@ class SkodaCar(Car[SkodaCarConfig]):
             logger.error("Skoda API rejected the API key: %s %s", e, _API_KEY_HELP)
             self.inc_error_counter()
         except OpenApiRateLimitError as e:
-            self._set_next_request_at(timedelta(seconds=cfg.rate_limit_backoff))
+            # the API reports how long to wait in Retry-After, the configured backoff only covers responses without it
+            self._set_next_request_at(timedelta(seconds=e.retry_after or cfg.rate_limit_backoff))
             logger.warning("Skoda API rate limit exceeded: %s Requesting car data again after %s.", e, self._next_request_at)
             self.inc_error_counter()
         except OpenApiError as e:
@@ -346,23 +346,6 @@ class SkodaCar(Car[SkodaCarConfig]):
         """The API reports data it could not deliver as informational errors, the request itself succeeded."""
         for error in response.errors:
             logger.warning("Skoda API reported %s: %s", error.type, error.description)
-
-    def _track_rate_limit(self) -> None:
-        """Schedule the next request from the RateLimit headers of the last successful response.
-
-        The API returns Retry-After on a 429, but skoda-public-api discards the headers of error
-        responses, so we use RateLimit-Remaining/RateLimit-Reset of the requests that succeeded to
-        stop polling before the quota is exhausted, and fall back to rate_limit_backoff on a 429.
-        """
-        if self._client is None:
-            return
-        remaining = self._client.rate_limit_remaining
-        reset = self._client.rate_limit_reset
-        logger.debug("Skoda API quota: %s requests left, window resets in %ss.", remaining, reset)
-        if remaining is None or reset is None or remaining > 0 or reset <= 0:
-            return
-        self._set_next_request_at(timedelta(seconds=reset))
-        logger.warning("Skoda API request quota exhausted, requesting car data again after %s.", self._next_request_at)
 
     def _set_next_request_at(self, pause: timedelta) -> None:
         """Remember the earliest time to request car data again, never shortening a pending pause."""

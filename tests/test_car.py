@@ -215,8 +215,6 @@ class SkodaCarOfflineTest(unittest.IsolatedAsyncioTestCase):
         self.car = SkodaCar(SkodaCarConfig(api_key="test-key", vin="TMBNH9NY5SF074743"))
         self.client = MagicMock()
         self.client.api_key_expires_at = None
-        self.client.rate_limit_remaining = 15
-        self.client.rate_limit_reset = 900
         self.client.get_vehicle = AsyncMock(return_value=VehicleResponse.model_validate(self.response))
         self.car._client = self.client
 
@@ -255,32 +253,44 @@ class SkodaCarOfflineTest(unittest.IsolatedAsyncioTestCase):
         """CarPoller asks for this to keep away from rate limit backoffs."""
         self.assertIsNone(self.car.earliest_request_at())
 
-        self.client.rate_limit_remaining = 0
-        self.client.rate_limit_reset = 1500
+        self.client.get_vehicle = AsyncMock(side_effect=OpenApiRateLimitError(headers={"Retry-After": "1500"}))
         await self.car.read_data()
         self.assertEqual(self.car._next_request_at, self.car.earliest_request_at())
 
-    async def test_rate_limit_exhausted_quota(self):
+    async def test_rate_limit_backoff(self):
+        """The Retry-After header of the 429 decides how long to wait, and no request is sent meanwhile."""
+        self.client.get_vehicle = AsyncMock(side_effect=OpenApiRateLimitError(headers={"Retry-After": "120"}))
+        c = await self.car.read_data()
+        self.assertGreaterEqual(c.error, 1)
+        self.assertTrue(100 < self._pending_pause() <= 120)
+
+        c = await self.car.read_data()
+        self.assertGreaterEqual(c.error, 2)  # stale data reported as error while waiting for the new window
+        self.assertEqual(1, self.client.get_vehicle.await_count)  # second cycle skipped the request
+
+    async def test_rate_limit_backoff_without_retry_after(self):
+        """Without the Retry-After header the configured rate_limit_backoff applies."""
+        self.client.get_vehicle = AsyncMock(side_effect=OpenApiRateLimitError())
+        await self.car.read_data()
+        backoff = self.car.get_config().rate_limit_backoff
+        self.assertTrue(backoff - 5 < self._pending_pause() <= backoff)
+
+    def _pending_pause(self) -> float:
+        """Seconds of rate limit backoff still pending, -1 while the car may request again right away."""
+        next_request_at = self.car._next_request_at
+        return -1.0 if next_request_at is None else (next_request_at - datetime.datetime.now(datetime.UTC)).total_seconds()
+
+    async def test_quota_headers_of_success_are_ignored(self):
+        """RateLimit-Remaining of a successful response needs no longer be watched, only a 429 pauses reads."""
         self.client.rate_limit_remaining = 0
         self.client.rate_limit_reset = 1500
         c = await self.car.read_data()
-        self.assertEqual(0, c.error)  # the response itself was fine
-        self.assertIsNotNone(self.car._next_request_at)
+        self.assertEqual(0, c.error)
+        self.assertEqual(-1.0, self._pending_pause())
 
         c = await self.car.read_data()
-        self.assertGreaterEqual(c.error, 1)  # stale data reported as error while waiting for the new window
-        self.assertEqual(1, self.client.get_vehicle.await_count)  # second cycle skipped the request
-
-    async def test_rate_limit_backoff(self):
-        self.client.rate_limit_remaining = None  # no quota headers
-        self.client.get_vehicle = AsyncMock(side_effect=OpenApiRateLimitError())
-        c = await self.car.read_data()
-        self.assertGreaterEqual(c.error, 1)
-        self.assertIsNotNone(self.car._next_request_at)
-
-        c = await self.car.read_data()
-        self.assertGreaterEqual(c.error, 2)
-        self.assertEqual(1, self.client.get_vehicle.await_count)  # second cycle skipped the request
+        self.assertEqual(0, c.error)
+        self.assertEqual(2, self.client.get_vehicle.await_count)
 
     def _request_count(self, status: str) -> float:
         return SkodaCar._metrics_pvc_car_api_requests.labels(status)._value.get()
@@ -353,14 +363,15 @@ class SkodaCarOfflineTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_api_request_metrics_skip_backoff(self):
         """Reads skipped during a rate limit backoff never hit the network and are not counted."""
-        self.client.rate_limit_remaining = 0
-        self.client.rate_limit_reset = 1500
+        self.client.get_vehicle = AsyncMock(side_effect=OpenApiRateLimitError(headers={"Retry-After": "1500"}))
+        before_429 = self._request_count("429")
         before_200 = self._request_count("200")
         before_timeout = self._request_count("timeout")
-        await self.car.read_data()  # real request, quota now exhausted
+        await self.car.read_data()  # real request, rate limited
         await self.car.read_data()  # skipped because of the backoff
         self.assertEqual(1, self.client.get_vehicle.await_count)
-        self.assertEqual(before_200 + 1, self._request_count("200"))
+        self.assertEqual(before_429 + 1, self._request_count("429"))
+        self.assertEqual(before_200, self._request_count("200"))
         self.assertEqual(before_timeout, self._request_count("timeout"))
 
     async def test_api_request_metrics_not_counted_when_not_requested(self):
