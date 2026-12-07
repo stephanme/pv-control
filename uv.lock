@@ -472,7 +472,7 @@ requires-dist = [
     { name = "pymodbus", specifier = "==3.16.2" },
     { name = "pysma-plus", specifier = "==0.5.5" },
     { name = "rpi-gpio", marker = "(platform_machine == 'aarch64' or 'arm' in platform_machine) and 'linux' in sys_platform", specifier = "==0.7.1" },
-    { name = "skoda-public-api", specifier = "==1.5.0" },
+    { name = "skoda-public-api", specifier = "==1.6.0" },
     { name = "uvicorn", specifier = "==0.55.0" },
 ]
 
@@ -647,15 +647,15 @@ wheels = [
 
 [[package]]
 name = "skoda-public-api"
-version = "1.5.0"
+version = "1.6.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/26/d2/f37561c499d9d7577816cf4febda2f1572258a7027b520c1bd0c402d30de/skoda_public_api-1.5.0.tar.gz", hash = "sha256:63d7faca0c26c3dc880c3fbc1dd25fa90506537a8c03d06a26f866dcd78d2ff3", size = 26541, upload-time = "2026-12-01T11:55:30.582Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f1/d4/12b55ee88ed5355fb542fe443748f698bf0466ce38f3712141e86de55ac9/skoda_public_api-1.6.0.tar.gz", hash = "sha256:5830dca5ad1a714353f00ba744ab8b8c413e68946f39b4b331c27baab10e3348", size = 27646, upload-time = "2026-12-07T09:36:47.976Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6d/bb/a37337e7440166dae083a45cbf4d8ffb7a187f24c1edd1cc48925aacf3c8/skoda_public_api-1.5.0-py3-none-any.whl", hash = "sha256:2f3c0734f40490c73c1076680e5d0ef6b7db17406e4a741e780d437c54faa9dd", size = 32331, upload-time = "2026-12-01T11:55:29.238Z" },
+    { url = "https://files.pythonhosted.org/packages/ef/b4/5575884ed4da8c67ae711e4e4d02c55c9ea6d1b0a8983063e70018d976d4/skoda_public_api-1.6.0-py3-none-any.whl", hash = "sha256:1925dbeedf744664e4335ccb3491f8d32f7688dfe0f7d29ca1ead26685e88962", size = 33409, upload-time = "2026-12-07T09:36:46.937Z" },
 ]
 
 [[package]]
